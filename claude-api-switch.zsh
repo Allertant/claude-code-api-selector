@@ -48,6 +48,97 @@ _ccapi_usage() {
 EOF
 }
 
+# 在交互终端里绘制一个简单的三行菜单，当前项前面用 `>` 标记。
+_ccapi_render_menu() {
+  local current_index="$1"
+  local i profile prefix
+
+  printf '\r'
+  for (( i = 1; i <= ${#_CCAPI_PROFILE_ORDER[@]}; i++ )); do
+    profile="${_CCAPI_PROFILE_ORDER[i]}"
+    if (( i == current_index )); then
+      prefix=">"
+    else
+      prefix=" "
+    fi
+
+    printf '%s %s\n' "${prefix}" "${profile}"
+  done
+
+  printf '\n使用上下方向键切换，回车确认，q 取消。'
+}
+
+# 读取方向键输入并更新当前选项。
+_ccapi_pick_and_activate() {
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    echo "当前终端不支持交互式菜单。"
+    echo "请直接使用: ccapi <profile>"
+    return 1
+  fi
+
+  local current_index=1
+  local key
+  local escape_sequence
+  local total_lines=$((${#_CCAPI_PROFILE_ORDER[@]} + 1))
+  local first_draw=1
+
+  echo "请选择 Claude Code API 配置:"
+
+  if command -v echoti >/dev/null 2>&1; then
+    echoti civis 2>/dev/null || true
+  fi
+
+  while true; do
+    if (( first_draw )); then
+      first_draw=0
+    else
+      printf '\r'
+      printf '\033[%dA' "${total_lines}"
+    fi
+
+    _ccapi_render_menu "${current_index}"
+
+    IFS= read -rsk1 key
+
+    if [[ "${key}" == $'\n' || "${key}" == $'\r' ]]; then
+      break
+    fi
+
+    if [[ "${key}" == "q" ]]; then
+      echo
+      echo "已取消。"
+      if command -v echoti >/dev/null 2>&1; then
+        echoti cnorm 2>/dev/null || true
+      fi
+      return 0
+    fi
+
+    if [[ "${key}" == $'\x1b' ]]; then
+      IFS= read -rsk2 escape_sequence
+      if [[ "${escape_sequence}" == "[A" ]]; then
+        if (( current_index > 1 )); then
+          (( current_index-- ))
+        else
+          current_index=${#_CCAPI_PROFILE_ORDER[@]}
+        fi
+      elif [[ "${escape_sequence}" == "[B" ]]; then
+        if (( current_index < ${#_CCAPI_PROFILE_ORDER[@]} )); then
+          (( current_index++ ))
+        else
+          current_index=1
+        fi
+      fi
+    fi
+  done
+
+  echo
+  if command -v echoti >/dev/null 2>&1; then
+    echoti cnorm 2>/dev/null || true
+  fi
+
+  _ccapi_activate "${_CCAPI_PROFILE_ORDER[current_index]}"
+}
+
 # 激活指定配置：校验目标文件存在后，在当前 shell 中 source 它。
 _ccapi_activate() {
   local profile="$1"
@@ -71,28 +162,6 @@ _ccapi_activate() {
   source "$target"
   export CLAUDE_CODE_API_PROFILE="$profile"
   echo "已激活配置: $profile"
-}
-
- # 交互式选择配置，并在选择后立即激活。
-_ccapi_pick_and_activate() {
-  local options=("${_CCAPI_PROFILE_ORDER[@]}" "cancel")
-  local choice
-
-  echo "请选择 Claude Code API 配置:"
-  select choice in "${options[@]}"; do
-    if [[ -z "${choice:-}" ]]; then
-      echo "无效选择，请重新输入。"
-      continue
-    fi
-
-    if [[ "$choice" == "cancel" ]]; then
-      echo "已取消。"
-      return 0
-    fi
-
-    _ccapi_activate "$choice"
-    return $?
-  done
 }
 
 ccapi() {
