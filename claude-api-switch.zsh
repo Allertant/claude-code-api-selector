@@ -22,6 +22,77 @@ _CCAPI_PROFILE_ORDER=(
 # 加载各 provider 的用量查询实现。
 source "${0:A:h}/ccapi-usage-providers.zsh"
 
+# ─── 轮询状态 ─────────────────────────────────────────────
+typeset -g  _CCAPI_POLLER_PID=""
+typeset -g  _CCAPI_POLLER_PROFILE=""
+
+# 按终端隔离：每个终端用独立的 quota 文件，避免多终端互相覆盖。
+_ccapi_init_quota_file() {
+  local tty_id
+  tty_id=$(tty 2>/dev/null | sed 's|^/dev/||; s|/|-|g')
+  [[ -z "$tty_id" || "$tty_id" == *"not a tty"* ]] && tty_id="$$"
+  _CCAPI_QUOTA_FILE="${HOME}/.ccapi/quota-${tty_id}.txt"
+  # 通过环境变量传递给 Claude Code 的 statusline 子进程
+  export CCAPI_QUOTA_FILE="$_CCAPI_QUOTA_FILE"
+}
+typeset -g _CCAPI_QUOTA_FILE=""
+_ccapi_init_quota_file
+
+# 确保 quota 目录存在。
+mkdir -p "${_CCAPI_QUOTA_FILE:h}" 2>/dev/null
+
+# shell 退出时自动清理轮询进程。
+_ccapi_cleanup() {
+  _ccapi_stop_poller
+  rm -f "$_CCAPI_QUOTA_FILE" 2>/dev/null
+}
+trap '_ccapi_cleanup' EXIT
+
+# 停止当前轮询进程。
+_ccapi_stop_poller() {
+  if [[ -n "$_CCAPI_POLLER_PID" ]]; then
+    kill "$_CCAPI_POLLER_PID" 2>/dev/null
+    wait "$_CCAPI_POLLER_PID" 2>/dev/null
+    _CCAPI_POLLER_PID=""
+    _CCAPI_POLLER_PROFILE=""
+  fi
+}
+
+# 启动后台轮询。
+_ccapi_start_poller() {
+  local profile="$1"
+
+  # 没有依赖就跳过（静默）
+  command -v curl &>/dev/null && command -v jq &>/dev/null || return 0
+
+  # 先做一次，让 statusline 立刻有数据
+  _ccapi_fetch_and_write_quota "$profile" "$_CCAPI_QUOTA_FILE"
+
+  (
+    trap - EXIT  # 子 shell 不需要父级的清理 trap
+    local no_change_count=0
+    while true; do
+      # 自适应间隔：连续无变化 → 逐步拉长
+      if (( no_change_count >= 60 )); then
+        sleep 300      # 30min+ 无变化 → 5min
+      elif (( no_change_count >= 20 )); then
+        sleep 60       # 10min+ 无变化 → 1min
+      else
+        sleep 30       # 默认 30s
+      fi
+
+      if _ccapi_fetch_and_write_quota "$profile" "$_CCAPI_QUOTA_FILE"; then
+        no_change_count=0
+      else
+        (( no_change_count++ ))
+      fi
+    done
+  ) &>/dev/null &
+
+  _CCAPI_POLLER_PID=$!
+  _CCAPI_POLLER_PROFILE="$profile"
+}
+
 # 切换前先清掉一组已知的 Claude Code 相关变量，避免旧值残留。
 _ccapi_unset_vars() {
   unset ANTHROPIC_API_KEY
@@ -163,9 +234,12 @@ _ccapi_activate() {
 
   echo "准备切换到配置: $profile"
   echo "目标文件: $target"
+  _ccapi_stop_poller
+  echo "${profile},--" > "$_CCAPI_QUOTA_FILE"  # 写入 provider 名，避免 statusline 丢失标识
   _ccapi_unset_vars
   source "$target"
   export CLAUDE_CODE_API_PROFILE="$profile"
+  _ccapi_start_poller "$profile"
   echo "已激活配置: $profile"
 }
 
