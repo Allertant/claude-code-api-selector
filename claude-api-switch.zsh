@@ -19,6 +19,9 @@ _CCAPI_PROFILE_ORDER=(
   xiaomi
 )
 
+# 加载各 provider 的用量查询实现。
+source "${0:A:h}/ccapi-usage-providers.zsh"
+
 # 切换前先清掉一组已知的 Claude Code 相关变量，避免旧值残留。
 _ccapi_unset_vars() {
   unset ANTHROPIC_API_KEY
@@ -34,11 +37,13 @@ _ccapi_usage() {
   ccapi <profile>
   ccapi list
   ccapi current
+  ccapi usage
   ccapi help
 
 说明:
   - `ccapi` 不带参数时，会弹出交互菜单
   - `ccapi <profile>` 会直接切换到指定配置
+  - `ccapi usage` 查询当前 provider 的剩余容量
   - 切换只影响当前 shell
 
 可用配置:
@@ -164,6 +169,28 @@ _ccapi_activate() {
   echo "已激活配置: $profile"
 }
 
+# 查询当前 provider 的用量信息。
+_ccapi_query_usage() {
+  local profile="${CLAUDE_CODE_API_PROFILE:-}"
+
+  if [[ -z "$profile" ]]; then
+    profile="glm"
+  fi
+
+  local query_func="${_CCAPI_USAGE_PROVIDERS[$profile]}"
+  if [[ -z "$query_func" ]]; then
+    echo "配置 '$profile' 暂不支持用量查询。"
+    echo "当前支持: ${(k)_CCAPI_USAGE_PROVIDERS}"
+    return 1
+  fi
+
+  # 检查依赖
+  _ccapi_check_usage_deps || return 1
+
+  # 调用对应 provider 的查询函数
+  "$query_func"
+}
+
 ccapi() {
   if [[ $# -eq 0 ]]; then
     echo "即将进入交互式配置选择。"
@@ -188,6 +215,11 @@ ccapi() {
       echo "当前 shell 里还没有记录 ccapi 配置。"
     fi
     return 0
+  fi
+
+  if [[ "$1" == "usage" ]]; then
+    _ccapi_query_usage
+    return $?
   fi
 
   if [[ "$1" == "help" || "$1" == "-h" || "$1" == "--help" ]]; then
