@@ -58,9 +58,19 @@ _ccapi_stop_poller() {
   fi
 }
 
+# 无公开 API 的 provider，只在激活时获取一次，不启动轮询。
+typeset -ga _CCAPI_SKIP_POLLER
+_CCAPI_SKIP_POLLER=(xiaomi)
+
 # 启动后台轮询。
 _ccapi_start_poller() {
   local profile="$1"
+
+  # 无 API 的 provider：获取一次就结束，不启动后台进程
+  if (( ${_CCAPI_SKIP_POLLER[(Ie)$profile]} )); then
+    _ccapi_fetch_and_write_quota "$profile" "$_CCAPI_QUOTA_FILE"
+    return 0
+  fi
 
   # 没有依赖就跳过（静默）
   command -v curl &>/dev/null && command -v jq &>/dev/null || return 0

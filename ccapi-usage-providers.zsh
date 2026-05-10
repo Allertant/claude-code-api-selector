@@ -377,7 +377,38 @@ _ccapi_fetch_quota_deepseek() {
   local symbol="¥"
   [[ "$currency" == "USD" ]] && symbol="\$"
 
-  echo "余额 ${symbol}${balance}"
+  # ── 快照逻辑：差额计算今日消费 ──
+  local today
+  today=$(date '+%Y-%m-%d')
+  local snapshot_date="" initial_balance=""
+  local snapshot_file="${HOME}/.ccapi/deepseek-balance.json"
+
+  if [[ -f "$snapshot_file" ]]; then
+    snapshot_date=$(jq -r '.snapshot_date // empty' "$snapshot_file" 2>/dev/null)
+    initial_balance=$(jq -r '.initial_balance // empty' "$snapshot_file" 2>/dev/null)
+  fi
+
+  # 新的一天或首次运行 → 更新快照
+  if [[ "$snapshot_date" != "$today" || -z "$initial_balance" ]]; then
+    jq -n \
+      --arg date "$today" \
+      --arg bal "$balance" \
+      --arg cur "$currency" \
+      '{provider:"deepseek", snapshot_date:$date, initial_balance:$bal, currency:$cur}' \
+      > "$snapshot_file" 2>/dev/null
+    initial_balance="$balance"
+  fi
+
+  # 计算今日消费差额
+  local spent spent_abs symbol_prefix=""
+  spent=$(echo "scale=2; $initial_balance - $balance" | bc 2>/dev/null)
+  spent_abs="$spent"
+  if [[ "$spent" == -* ]]; then
+    spent_abs="${spent#-}"
+    symbol_prefix="+"
+  fi
+
+  echo "今日 ${symbol_prefix}${symbol}${spent_abs}, 余额 ${symbol}${balance}"
 }
 
 # ─── Xiaomi quota 获取 ──────────────────────────────────────
@@ -390,35 +421,27 @@ _ccapi_fetch_quota_deepseek() {
 _ccapi_fetch_quota_xiaomi() {
   local conf_file="${HOME}/.ccapi/xiaomi.conf"
 
-  if [[ ! -f "$conf_file" ]]; then
-    return 1
-  fi
-
   local limit_tokens reset_day
-  limit_tokens=$(grep -E '^monthly_limit_tokens=' "$conf_file" 2>/dev/null | cut -d= -f2 | tr -d ' ')
-  reset_day=$(grep -E '^reset_day=' "$conf_file" 2>/dev/null | cut -d= -f2 | tr -d ' ')
-
-  if [[ -z "$limit_tokens" ]]; then
-    return 1
+  if [[ -f "$conf_file" ]]; then
+    limit_tokens=$(grep -E '^monthly_limit_tokens=' "$conf_file" 2>/dev/null | cut -d= -f2 | tr -d ' ')
+    reset_day=$(grep -E '^reset_day=' "$conf_file" 2>/dev/null | cut -d= -f2 | tr -d ' ')
   fi
 
-  local limit_str
-  limit_str="$(_ccapi_format_token_count "$limit_tokens")"
+  local limit_str="--"
+  [[ -n "$limit_tokens" ]] && limit_str="$(_ccapi_format_token_count "$limit_tokens")"
 
-  local reset_str=""
+  local reset_str="--"
   if [[ -n "$reset_day" ]]; then
-    local now_month
+    local now_month now_day
     now_month=$(date '+%m')
-    # 如果当前日期已过刷新日，显示下月
-    local now_day
     now_day=$(date '+%d')
     if (( now_day >= reset_day )); then
       now_month=$(date -v1m '+%m')
     fi
-    reset_str=", ${now_month}/$(printf '%02d' "$reset_day") 刷新"
+    reset_str="${now_month}/$(printf '%02d' "$reset_day") 刷新"
   fi
 
-  echo "月限 ${limit_str}${reset_str}"
+  echo "月限 ${limit_str}, ${reset_str}"
 }
 
 # ─── DeepSeek 用量查询（详细终端输出）────────────────────────
