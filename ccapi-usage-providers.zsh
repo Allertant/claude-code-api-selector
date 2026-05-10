@@ -431,12 +431,12 @@ _ccapi_fetch_quota_xiaomi() {
   [[ -n "$limit_tokens" ]] && limit_str="$(_ccapi_format_token_count "$limit_tokens")"
 
   local reset_str="--"
-  if [[ -n "$reset_day" ]]; then
+  if [[ -n "$reset_day" ]] && (( reset_day >= 1 && reset_day <= 28 )); then
     local now_month now_day
     now_month=$(date '+%m')
     now_day=$(date '+%d')
     if (( now_day >= reset_day )); then
-      now_month=$(date -v1m '+%m')
+      now_month=$(date -v+1m '+%m')
     fi
     reset_str="${now_month}/$(printf '%02d' "$reset_day") 刷新"
   fi
@@ -543,12 +543,12 @@ _ccapi_usage_xiaomi() {
     printf "  月限额:      ${C_DIM}未配置${C_RESET}\n"
   fi
 
-  if [[ -n "$reset_day" ]]; then
+  if [[ -n "$reset_day" ]] && (( reset_day >= 1 && reset_day <= 28 )); then
     local now_month now_day
     now_month=$(date '+%m')
     now_day=$(date '+%d')
     if (( now_day >= reset_day )); then
-      now_month=$(date -v1m '+%m')
+      now_month=$(date -v+1m '+%m')
     fi
     printf "  刷新日期:    ${C_GREEN}%s/%02d${C_RESET}\n" "$now_month" "$reset_day"
   else
