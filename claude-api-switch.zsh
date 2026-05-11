@@ -313,3 +313,8 @@ ccapi() {
 
   _ccapi_activate "$1"
 }
+
+# 首次加载时自动激活默认配置。
+if [[ -z "${CLAUDE_CODE_API_PROFILE:-}" ]]; then
+  _ccapi_activate glm &>/dev/null
+fi
