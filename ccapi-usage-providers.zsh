@@ -66,9 +66,9 @@ _ccapi_usage_glm() {
 
   local quota_url="${monitor_base}/monitor/usage/quota/limit"
 
-  # 获取时间范围（昨天 00:00 至当前时刻）
+  # 获取时间范围（今天 00:00 至当前时刻）
   local start_time end_time
-  start_time="$(date -v-1d -v0H -v0M -v0S '+%Y-%m-%d %H:%M:%S')"
+  start_time="$(date -v0H -v0M -v0S '+%Y-%m-%d %H:%M:%S')"
   end_time="$(date '+%Y-%m-%d %H:%M:%S')"
   local encoded_start encoded_end
   encoded_start="${start_time// /%20}"
@@ -281,7 +281,7 @@ _ccapi_fetch_quota_glm() {
   local quota_url="${monitor_base}/monitor/usage/quota/limit"
 
   local start_time end_time
-  start_time="$(date -v-1d -v0H -v0M -v0S '+%Y-%m-%d %H:%M:%S')"
+  start_time="$(date -v0H -v0M -v0S '+%Y-%m-%d %H:%M:%S')"
   end_time="$(date '+%Y-%m-%d %H:%M:%S')"
   local encoded_start="${start_time// /%20}"
   local encoded_end="${end_time// /%20}"
@@ -300,7 +300,7 @@ _ccapi_fetch_quota_glm() {
     -H "Content-Type: application/json" \
     "$model_usage_url" 2>/dev/null)
 
-  local rest_pct="" tokens_str="" reset_str="--"
+  local rest_pct="" today_str="" reset_str="--"
 
   local success
   success=$(echo "$quota_json" | jq -r '.success // false' 2>/dev/null)
@@ -333,17 +333,17 @@ _ccapi_fetch_quota_glm() {
     fi
   fi
 
-  tokens_str="--"
+  today_str="--"
   local model_success
   model_success=$(echo "$model_json" | jq -r '.success // false' 2>/dev/null)
   if [[ "$model_success" == "true" ]]; then
     local today_raw
     today_raw=$(echo "$model_json" | jq -r '.data.totalUsage.totalTokensUsage // empty' 2>/dev/null)
-    [[ -n "$today_raw" ]] && tokens_str="$(_ccapi_format_token_count "$today_raw")"
+    [[ -n "$today_raw" ]] && today_str="$(_ccapi_format_token_count "$today_raw")"
   fi
 
   [[ -z "$rest_pct" ]] && return 1
-  echo "${rest_pct}%, ${tokens_str}, 5h@${reset_str}"
+  echo "${rest_pct}%, 今日 ${today_str}, 5h@${reset_str}"
 }
 
 # ─── DeepSeek quota 获取 ────────────────────────────────────
