@@ -23,6 +23,11 @@ _CCAPI_PROFILE_ORDER=(
 source "${0:A:h}/ccapi-usage-providers.zsh"
 
 # ─── 轮询状态 ─────────────────────────────────────────────
+# 重复 source 时（如 source ~/.zshrc），先杀掉旧轮询进程，避免孤儿进程。
+if [[ -n "${_CCAPI_POLLER_PID:-}" ]]; then
+  kill "$_CCAPI_POLLER_PID" 2>/dev/null
+  wait "$_CCAPI_POLLER_PID" 2>/dev/null
+fi
 typeset -g  _CCAPI_POLLER_PID=""
 typeset -g  _CCAPI_POLLER_PROFILE=""
 
@@ -80,8 +85,12 @@ _ccapi_start_poller() {
 
   (
     trap - EXIT  # 子 shell 不需要父级的清理 trap
+    local parent_pid=$$
     local no_change_count=0
     while true; do
+      # 父进程已死则退出，防止 shell 崩溃后轮询成为孤儿进程。
+      kill -0 "$parent_pid" 2>/dev/null || exit 0
+
       # 自适应间隔：连续无变化 → 逐步拉长
       if (( no_change_count >= 60 )); then
         sleep 300      # 30min+ 无变化 → 5min
