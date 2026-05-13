@@ -56,6 +56,7 @@ trap '_ccapi_cleanup' EXIT
 # 停止当前轮询进程。
 _ccapi_stop_poller() {
   if [[ -n "$_CCAPI_POLLER_PID" ]]; then
+    setopt localoptions no_notify
     kill "$_CCAPI_POLLER_PID" 2>/dev/null
     wait "$_CCAPI_POLLER_PID" 2>/dev/null
     _CCAPI_POLLER_PID=""
