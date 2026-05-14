@@ -67,20 +67,20 @@ ccapi glm
   → 写入 quota-{tty}.txt: "glm,--"
   → 启动后台轮询进程
       → 每 30s 调用 GLM API
-      → 写入 quota-{tty}.txt: "glm, 73%, 12.5K, 5h@14:30"
+      → 写入 quota-{tty}.txt: "glm, 95%, 【今日 0, 5h@18:50】, 【7d 119.9M, 30d 1099.6M】"
       → 数据无变化则逐步拉长间隔（30s → 1min → 5min）
 
   → 用户启动 claude
       → Claude Code 定期执行 statusline.sh
       → statusline.sh 读取 $CCAPI_QUOTA_FILE
-      → 底部状态栏显示: "glm: 73%, 12.5K, 5h@14:30"
+      → 底部状态栏显示: "glm: 95%, 【今日 0, 5h@18:50】, 【7d 119.9M, 30d 1099.6M】"
 ```
 
 ### 三个 Provider 的展示效果
 
 | Provider | statusline 展示 | 数据来源 |
 |----------|---------------|---------|
-| GLM | `glm: 73%, 12.5K, 5h@14:30` | API 实时查询 |
+| GLM | `glm: 95%, 【今日 0, 5h@18:50】, 【7d 119.9M, 30d 1099.6M】` | API 实时查询 |
 | DeepSeek | `deepseek: 今日 -¥1.23, 余额 ¥108.77` | API 余额 + 快照差额 |
 | Xiaomi | `xiaomi: 月限 700.0M, 06/01 刷新` | 用户配置文件 |
 
@@ -90,9 +90,11 @@ ccapi glm
 
 #### GLM
 
-调用两个端点：
+调用四个端点：
 - `GET {base}/monitor/usage/quota/limit` — 配额余量（5h 窗口）
 - `GET {base}/monitor/usage/model-usage?startTime=...&endTime=...` — 今日 token 用量
+- `GET {base}/monitor/usage/model-usage?startTime=...&endTime=...` — 近 7 天 token 用量
+- `GET {base}/monitor/usage/model-usage?startTime=...&endTime=...` — 近 30 天 token 用量
 
 base URL 从 `ANTHROPIC_BASE_URL` 去掉 `/anthropic` 后缀推导。
 
