@@ -66,18 +66,23 @@ _ccapi_usage_glm() {
 
   local quota_url="${monitor_base}/monitor/usage/quota/limit"
 
-  # 获取时间范围（今天 00:00 至当前时刻）
-  local start_time end_time
-  start_time="$(date -v0H -v0M -v0S '+%Y-%m-%d %H:%M:%S')"
+  # 构建 model-usage URL 的辅助函数
+  local monitor_base_path="${monitor_base}/monitor/usage/model-usage"
+  _glm_model_usage_url() {
+    local start="$1" end="$2"
+    local es="${start// /%20}" en="${end// /%20}"
+    echo "${monitor_base_path}?startTime=${es}&endTime=${en}"
+  }
+
+  local end_time
   end_time="$(date '+%Y-%m-%d %H:%M:%S')"
-  local encoded_start encoded_end
-  encoded_start="${start_time// /%20}"
-  encoded_end="${end_time// /%20}"
-  local model_usage_url="${monitor_base}/monitor/usage/model-usage?startTime=${encoded_start}&endTime=${encoded_end}"
+  local today_start="${end_time%% *}"' 00:00:00'
+  local d7_start="$(date -v-7d -v0H -v0M -v0S '+%Y-%m-%d %H:%M:%S')"
+  local d30_start="$(date -v-30d -v0H -v0M -v0S '+%Y-%m-%d %H:%M:%S')"
 
   # 并发请求
-  local quota_json model_json
-  local quota_err model_err
+  local quota_json model_today model_7d model_30d
+  local quota_err today_err d7_err d30_err
 
   quota_json=$(curl -s --fail-with-body \
     -H "Authorization: Bearer ${auth_token}" \
@@ -86,18 +91,36 @@ _ccapi_usage_glm() {
     "$quota_url" 2>&1)
   quota_err=$?
 
-  model_json=$(curl -s --fail-with-body \
+  model_today=$(curl -s --fail-with-body \
     -H "Authorization: Bearer ${auth_token}" \
     -H "Accept-Language: en-US,en" \
     -H "Content-Type: application/json" \
-    "$model_usage_url" 2>&1)
-  model_err=$?
+    "$(_glm_model_usage_url "$today_start" "$end_time")" 2>&1)
+  today_err=$?
 
-  _ccapi_format_glm_output "$quota_json" "$quota_err" "$model_json" "$model_err"
+  model_7d=$(curl -s --fail-with-body \
+    -H "Authorization: Bearer ${auth_token}" \
+    -H "Accept-Language: en-US,en" \
+    -H "Content-Type: application/json" \
+    "$(_glm_model_usage_url "$d7_start" "$end_time")" 2>&1)
+  d7_err=$?
+
+  model_30d=$(curl -s --fail-with-body \
+    -H "Authorization: Bearer ${auth_token}" \
+    -H "Accept-Language: en-US,en" \
+    -H "Content-Type: application/json" \
+    "$(_glm_model_usage_url "$d30_start" "$end_time")" 2>&1)
+  d30_err=$?
+
+  _ccapi_format_glm_output "$quota_json" "$quota_err" \
+    "$model_today" "$today_err" "$model_7d" "$d7_err" "$model_30d" "$d30_err"
 }
 
 _ccapi_format_glm_output() {
-  local quota_json="$1" quota_err="$2" model_json="$3" model_err="$4"
+  local quota_json="$1" quota_err="$2"
+  local model_today="$3" today_err="$4"
+  local model_7d="$5" d7_err="$6"
+  local model_30d="$7" d30_err="$8"
 
   local provider_label="GLM"
 
@@ -123,7 +146,7 @@ _ccapi_format_glm_output() {
 
   # ── 解析 Quota ──
   local quota_ok="no"
-  local token_pct="" token_remaining="" token_total="" reset_time="" level=""
+  local token_pct="" reset_time="" level=""
 
   if (( quota_err == 0 )); then
     local success
@@ -143,15 +166,6 @@ _ccapi_format_glm_output() {
 
       if [[ -n "$token_limit" && "$token_limit" != "null" ]]; then
         token_pct=$(echo "$token_limit" | jq -r '.percentage // empty' 2>/dev/null)
-        token_remaining=$(echo "$token_limit" | jq -r '.remaining // empty' 2>/dev/null)
-        token_total=$(echo "$token_limit" | jq -r '.usage // empty' 2>/dev/null)
-
-        # 如果没有 percentage 字段，手动计算
-        if [[ -z "$token_pct" ]]; then
-          if [[ -n "$token_remaining" && -n "$token_total" && "$token_total" != "0" ]]; then
-            token_pct=$(echo "scale=1; ($token_total - $token_remaining) / $token_total * 100" | bc 2>/dev/null)
-          fi
-        fi
 
         # 重置时间（API 返回毫秒时间戳，需转为秒）
         local reset_ts
@@ -167,15 +181,23 @@ _ccapi_format_glm_output() {
     fi
   fi
 
-  # ── 解析 Model Usage（今日 Token）──
-  local today_tokens=""
-  if (( model_err == 0 )); then
-    local model_success
-    model_success=$(echo "$model_json" | jq -r '.success // false' 2>/dev/null)
-    if [[ "$model_success" == "true" ]]; then
-      today_tokens=$(echo "$model_json" | jq -r '.data.totalUsage.totalTokensUsage // empty' 2>/dev/null)
+  # ── 解析 Model Usage ──
+  local _glm_extract_tokens() {
+    local json="$1" err="$2"
+    if (( err != 0 )); then echo ""; return; fi
+    local ok
+    ok=$(echo "$json" | jq -r '.success // false' 2>/dev/null)
+    if [[ "$ok" == "true" ]]; then
+      echo "$json" | jq -r '.data.totalUsage.totalTokensUsage // empty' 2>/dev/null
+    else
+      echo ""
     fi
-  fi
+  }
+
+  local today_tokens d7_tokens d30_tokens
+  today_tokens=$(_glm_extract_tokens "$model_today" "$today_err")
+  d7_tokens=$(_glm_extract_tokens "$model_7d" "$d7_err")
+  d30_tokens=$(_glm_extract_tokens "$model_30d" "$d30_err")
 
   # ── 等级标签 ──
   if [[ -n "$level" ]]; then
@@ -195,12 +217,7 @@ _ccapi_format_glm_output() {
       color="$C_YELLOW"
     fi
 
-    local detail=""
-    if [[ -n "$token_remaining" && -n "$token_total" ]]; then
-      detail="  ($(_ccapi_format_token_count "$token_remaining")/$(_ccapi_format_token_count "$token_total"))"
-    fi
-
-    printf "  Token 余量:  ${color}${C_BOLD}%s%%${C_RESET}${C_DIM}%s${C_RESET}\n" "$rest_pct" "$detail"
+    printf "  Token 余量:  ${color}${C_BOLD}%s%%${C_RESET}\n" "$rest_pct"
   else
     printf "  Token 余量:  ${C_DIM}--${C_RESET}\n"
   fi
@@ -213,6 +230,16 @@ _ccapi_format_glm_output() {
   # ── 今日 Token ──
   if [[ -n "$today_tokens" && "$today_tokens" != "null" ]]; then
     printf "  今日 Token:  ${C_GREEN}%s${C_RESET}\n" "$(_ccapi_format_token_count "$today_tokens")"
+  fi
+
+  # ── 近 7 天 ──
+  if [[ -n "$d7_tokens" && "$d7_tokens" != "null" ]]; then
+    printf "  近 7 天:     ${C_GREEN}%s${C_RESET}\n" "$(_ccapi_format_token_count "$d7_tokens")"
+  fi
+
+  # ── 近30天 ──
+  if [[ -n "$d30_tokens" && "$d30_tokens" != "null" ]]; then
+    printf "  近30天:      ${C_GREEN}%s${C_RESET}\n" "$(_ccapi_format_token_count "$d30_tokens")"
   fi
 
   # ── 底部分隔线 ──
@@ -271,7 +298,7 @@ _ccapi_fetch_and_write_quota() {
 }
 
 # ─── GLM quota 获取 ──────────────────────────────────────────
-# 输出格式化字符串，如: "73%,12.5K,5h@14:30"
+# 输出格式化字符串，如: "73%, 今日 12.5K, 7d 85.2M, 30d 320.5M, 5h@14:30"
 _ccapi_fetch_quota_glm() {
   local base_url="${ANTHROPIC_BASE_URL:-}"
   local auth_token="${ANTHROPIC_AUTH_TOKEN:-}"
@@ -280,27 +307,43 @@ _ccapi_fetch_quota_glm() {
   local monitor_base="${base_url%/anthropic}"
   local quota_url="${monitor_base}/monitor/usage/quota/limit"
 
-  local start_time end_time
-  start_time="$(date -v0H -v0M -v0S '+%Y-%m-%d %H:%M:%S')"
-  end_time="$(date '+%Y-%m-%d %H:%M:%S')"
-  local encoded_start="${start_time// /%20}"
-  local encoded_end="${end_time// /%20}"
-  local model_usage_url="${monitor_base}/monitor/usage/model-usage?startTime=${encoded_start}&endTime=${encoded_end}"
+  local _glm_url() {
+    local start="$1" end="$2"
+    echo "${monitor_base}/monitor/usage/model-usage?startTime=${start// /%20}&endTime=${end// /%20}"
+  }
 
-  local quota_json model_json
+  local end_time
+  end_time="$(date '+%Y-%m-%d %H:%M:%S')"
+  local today_start="${end_time%% *}"' 00:00:00'
+  local d7_start="$(date -v-7d -v0H -v0M -v0S '+%Y-%m-%d %H:%M:%S')"
+  local d30_start="$(date -v-30d -v0H -v0M -v0S '+%Y-%m-%d %H:%M:%S')"
+
+  local quota_json model_today model_7d model_30d
   quota_json=$(curl -s --fail-with-body \
     -H "Authorization: Bearer ${auth_token}" \
     -H "Accept-Language: en-US,en" \
     -H "Content-Type: application/json" \
     "$quota_url" 2>/dev/null)
 
-  model_json=$(curl -s --fail-with-body \
+  model_today=$(curl -s --fail-with-body \
     -H "Authorization: Bearer ${auth_token}" \
     -H "Accept-Language: en-US,en" \
     -H "Content-Type: application/json" \
-    "$model_usage_url" 2>/dev/null)
+    "$(_glm_url "$today_start" "$end_time")" 2>/dev/null)
 
-  local rest_pct="" today_str="" reset_str="--"
+  model_7d=$(curl -s --fail-with-body \
+    -H "Authorization: Bearer ${auth_token}" \
+    -H "Accept-Language: en-US,en" \
+    -H "Content-Type: application/json" \
+    "$(_glm_url "$d7_start" "$end_time")" 2>/dev/null)
+
+  model_30d=$(curl -s --fail-with-body \
+    -H "Authorization: Bearer ${auth_token}" \
+    -H "Accept-Language: en-US,en" \
+    -H "Content-Type: application/json" \
+    "$(_glm_url "$d30_start" "$end_time")" 2>/dev/null)
+
+  local rest_pct="" reset_str="--"
 
   local success
   success=$(echo "$quota_json" | jq -r '.success // false' 2>/dev/null)
@@ -312,16 +355,9 @@ _ccapi_fetch_quota_glm() {
     ' 2>/dev/null)
 
     if [[ -n "$token_limit" && "$token_limit" != "null" ]]; then
-      local pct remaining total
+      local pct
       pct=$(echo "$token_limit" | jq -r '.percentage // empty' 2>/dev/null)
-      remaining=$(echo "$token_limit" | jq -r '.remaining // empty' 2>/dev/null)
-      total=$(echo "$token_limit" | jq -r '.usage // empty' 2>/dev/null)
-
-      if [[ -n "$pct" ]]; then
-        rest_pct=$(echo "scale=0; 100 - ${pct%.*}" | bc 2>/dev/null)
-      elif [[ -n "$remaining" && -n "$total" && "$total" != "0" ]]; then
-        rest_pct=$(echo "scale=0; $remaining / $total * 100" | bc 2>/dev/null)
-      fi
+      [[ -n "$pct" ]] && rest_pct=$(echo "scale=0; 100 - ${pct%.*}" | bc 2>/dev/null)
 
       local reset_ts
       reset_ts=$(echo "$token_limit" | jq -r '.nextResetTime // empty' 2>/dev/null)
@@ -333,17 +369,25 @@ _ccapi_fetch_quota_glm() {
     fi
   fi
 
-  today_str="--"
-  local model_success
-  model_success=$(echo "$model_json" | jq -r '.success // false' 2>/dev/null)
-  if [[ "$model_success" == "true" ]]; then
-    local today_raw
-    today_raw=$(echo "$model_json" | jq -r '.data.totalUsage.totalTokensUsage // empty' 2>/dev/null)
-    [[ -n "$today_raw" ]] && today_str="$(_ccapi_format_token_count "$today_raw")"
-  fi
+  _glm_extract() {
+    local json="$1"
+    local ok
+    ok=$(echo "$json" | jq -r '.success // false' 2>/dev/null)
+    if [[ "$ok" == "true" ]]; then
+      local raw
+      raw=$(echo "$json" | jq -r '.data.totalUsage.totalTokensUsage // empty' 2>/dev/null)
+      [[ -n "$raw" ]] && _ccapi_format_token_count "$raw" && return
+    fi
+    echo "--"
+  }
+
+  local today_str d7_str d30_str
+  today_str=$(_glm_extract "$model_today")
+  d7_str=$(_glm_extract "$model_7d")
+  d30_str=$(_glm_extract "$model_30d")
 
   [[ -z "$rest_pct" ]] && return 1
-  echo "${rest_pct}%, 今日 ${today_str}, 5h@${reset_str}"
+  echo "${rest_pct}%, 今日 ${today_str}, 7d ${d7_str}, 30d ${d30_str}, 5h@${reset_str}"
 }
 
 # ─── DeepSeek quota 获取 ────────────────────────────────────
