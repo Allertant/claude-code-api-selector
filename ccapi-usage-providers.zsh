@@ -387,7 +387,7 @@ _ccapi_fetch_quota_glm() {
   d30_str=$(_glm_extract "$model_30d")
 
   [[ -z "$rest_pct" ]] && return 1
-  echo "${rest_pct}%, 今日 ${today_str}, 7d ${d7_str}, 30d ${d30_str}, 5h@${reset_str}"
+  echo "${rest_pct}%, [今日 ${today_str}, 5h@${reset_str}], [7d ${d7_str}, 30d ${d30_str}]"
 }
 
 # ─── DeepSeek quota 获取 ────────────────────────────────────
